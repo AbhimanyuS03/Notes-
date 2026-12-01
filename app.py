@@ -1,5 +1,6 @@
 import os
 import json
+import time
 import pandas as pd
 import streamlit as st
 from langchain_community.document_loaders import PyPDFLoader
@@ -99,11 +100,9 @@ def build_vectorstore(_chunks, _cache_key: str):
 vectorstore = build_vectorstore(chunks, file_key)
 
 # ============ LLM + PROMPT ============
-llm = ChatGoogleGenerativeAI(
-    model="gemini-3.5-flash",
-    google_api_key=GOOGLE_API_KEY,
-    temperature=0.3,
-)
+# Tried in order: if the first model is overloaded (503), the next one is used
+MODEL_FALLBACKS = ["gemini-3.6-flash", "gemini-3.5-flash"]
+RETRIES_PER_MODEL = 3
 
 FLASHCARD_PROMPT = ChatPromptTemplate.from_template("""
 You are an expert study-guide creator. Based ONLY on the context below, generate {num_cards} flashcards
@@ -135,13 +134,31 @@ def parse_flashcards(raw_text: str):
         return []
 
 def generate_flashcards(context_text: str, num_cards: int):
-    chain = FLASHCARD_PROMPT | llm | StrOutputParser()
-    try:
-        raw = chain.invoke({"context": context_text, "num_cards": num_cards})
-    except Exception as e:
-        st.error(f"Gemini API call failed: {e}")
-        return []
-    return parse_flashcards(raw)
+    """Returns (cards, error_message). Retries on temporary overload, then falls back to another model."""
+    last_error = None
+    for model_name in MODEL_FALLBACKS:
+        llm = ChatGoogleGenerativeAI(
+            model=model_name,
+            google_api_key=GOOGLE_API_KEY,
+            temperature=0.3,
+        )
+        chain = FLASHCARD_PROMPT | llm | StrOutputParser()
+        for attempt in range(RETRIES_PER_MODEL):
+            try:
+                raw = chain.invoke({"context": context_text, "num_cards": num_cards})
+                cards = parse_flashcards(raw)
+                if cards:
+                    return cards, None
+                last_error = "The model replied, but not in the expected format."
+                break  # bad format: retrying the same model rarely helps, try next model
+            except Exception as e:
+                last_error = str(e)
+                temporary = any(k in last_error for k in ("503", "UNAVAILABLE", "429", "overloaded", "high demand"))
+                if temporary and attempt < RETRIES_PER_MODEL - 1:
+                    time.sleep(2 * (attempt + 1))  # wait 2s, then 4s
+                    continue
+                break  # permanent error or retries used up: move to next model
+    return [], last_error
 
 # ============ SESSION STATE ============
 if "flashcards" not in st.session_state:
@@ -159,11 +176,11 @@ if st.button("Generate Flashcards", type="primary"):
         step = max(1, len(chunks) // num_cards)
         sampled = chunks[::step][: max(5, num_cards)]
         context_text = format_docs(sampled)
-        cards = generate_flashcards(context_text, num_cards)
+        cards, error = generate_flashcards(context_text, num_cards)
         if cards:
             st.session_state.flashcards = cards
         else:
-            st.error("Couldn't parse flashcards from the model's response. Please try again.")
+            st.error(f"Couldn't generate flashcards: {error}\n\nGoogle's servers may be busy. Please wait a minute and try again.")
 
 # ============ DISPLAY FLASHCARDS ============
 if st.session_state.flashcards:
@@ -181,4 +198,3 @@ if st.session_state.flashcards:
         file_name="flashcards.csv",
         mime="text/csv",
     )
-
