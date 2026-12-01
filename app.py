@@ -1,3 +1,4 @@
+import time
 import os
 import json
 import pandas as pd
@@ -100,9 +101,8 @@ vectorstore = build_vectorstore(chunks, file_key)
 
 # ============ LLM + PROMPT ============
 llm = ChatGoogleGenerativeAI(
-    model="gemini-3.5-flash",
+    model="gemini-3.8-flash",
     google_api_key=GOOGLE_API_KEY,
-    temperature=0.3,
 )
 
 FLASHCARD_PROMPT = ChatPromptTemplate.from_template("""
@@ -134,14 +134,60 @@ def parse_flashcards(raw_text: str):
     except json.JSONDecodeError:
         return []
 
+
 def generate_flashcards(context_text: str, num_cards: int):
+
     chain = FLASHCARD_PROMPT | llm | StrOutputParser()
-    try:
-        raw = chain.invoke({"context": context_text, "num_cards": num_cards})
-    except Exception as e:
-        st.error(f"Gemini API call failed: {e}")
-        return []
-    return parse_flashcards(raw)
+
+    # Try the API request up to 3 times
+    for attempt in range(3):
+
+        try:
+            raw = chain.invoke({
+                "context": context_text,
+                "num_cards": num_cards
+            })
+
+            # Convert AI response into flashcards
+            cards = parse_flashcards(raw)
+
+            return cards
+
+        except Exception as e:
+
+            error_message = str(e).lower()
+
+            # Retry temporary server errors
+            temporary_error = any(
+                error in error_message
+                for error in [
+                    "503",
+                    "unavailable",
+                    "429",
+                    "resource_exhausted",
+                    "500",
+                    "internal server error"
+                ]
+            )
+
+            if temporary_error and attempt < 2:
+
+                wait_time = 2 ** (attempt + 1)
+
+                st.warning(
+                    f"Gemini is temporarily busy. "
+                    f"Retrying in {wait_time} seconds..."
+                )
+
+                time.sleep(wait_time)
+
+            else:
+                st.error(f"Gemini API Error: {e}")
+                return None
+
+    st.error("Gemini is currently unavailable. Please try again later.")
+
+    return None
 
 # ============ SESSION STATE ============
 if "flashcards" not in st.session_state:
@@ -159,11 +205,21 @@ if st.button("Generate Flashcards", type="primary"):
         step = max(1, len(chunks) // num_cards)
         sampled = chunks[::step][: max(5, num_cards)]
         context_text = format_docs(sampled)
-        cards = generate_flashcards(context_text, num_cards)
-        if cards:
-            st.session_state.flashcards = cards
-        else:
-            st.error("Couldn't parse flashcards from the model's response. Please try again.")
+        
+cards = generate_flashcards(context_text, num_cards)
+
+if cards is None:
+    pass
+
+elif cards:
+    st.session_state.flashcards = cards
+    st.success("Flashcards generated successfully!")
+
+else:
+    st.error(
+        "Gemini returned an invalid or empty response. "
+        "Please try generating again."
+    )
 
 # ============ DISPLAY FLASHCARDS ============
 if st.session_state.flashcards:
