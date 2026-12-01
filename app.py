@@ -119,8 +119,39 @@ Context:
 {context}
 """)
 
+
 def format_docs(docs):
-    return "\n\n".join(d.page_content for d in docs)
+
+    texts = []
+
+    for d in docs:
+
+        # Extract content from Document objects
+        if hasattr(d, "page_content"):
+            content = d.page_content
+
+        # Handle dictionary-based documents
+        elif isinstance(d, dict):
+            content = d.get("page_content", "")
+
+        # Handle normal text strings
+        else:
+            content = d
+
+        # Skip empty content
+        if content is None:
+            continue
+
+        # Convert content into string if necessary
+        if not isinstance(content, str):
+            content = str(content)
+
+        content = content.strip()
+
+        if content:
+            texts.append(content)
+
+    return "\n\n".join(texts)
 
 def parse_flashcards(raw_text: str):
     text = raw_text.strip()
@@ -207,7 +238,9 @@ with st.spinner("Generating..."):
 
     if cards is None:
         pass
-
+if not context_text.strip():
+    st.error("No readable text found in the uploaded PDF.")
+    st.stop()
 # ============ DISPLAY FLASHCARDS ============
 if st.session_state.flashcards:
     st.subheader(f"Your Flashcards ({len(st.session_state.flashcards)})")
