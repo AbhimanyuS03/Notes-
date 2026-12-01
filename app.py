@@ -194,32 +194,19 @@ if "flashcards" not in st.session_state:
     st.session_state.flashcards = []
 
 # ============ GENERATE FLASHCARDS ============
-st.subheader("Generate Flashcards")
+with st.spinner("Generating..."):
 
-# Users can only select the number of cards
-num_cards = st.slider("Select number of flashcards to generate", min_value=3, max_value=20, value=8)
+    step = ...
+    sampled = ...
 
-if st.button("Generate Flashcards", type="primary"):
-    with st.spinner("Generating flashcards from your whole PDF..."):
-        # Sample chunks spread across the full document
-        step = max(1, len(chunks) // num_cards)
-        sampled = chunks[::step][: max(5, num_cards)]
-        context_text = format_docs(sampled)
-        
-cards = generate_flashcards(context_text, num_cards)
+    context_text = format_docs(sampled)
 
-if cards is None:
-    pass
-
-elif cards:
-    st.session_state.flashcards = cards
-    st.success("Flashcards generated successfully!")
-
-else:
-    st.error(
-        "Gemini returned an invalid or empty response. "
-        "Please try generating again."
+    cards = generate_flashcards(
+        context_text, num_cards
     )
+
+    if cards is None:
+        pass
 
 # ============ DISPLAY FLASHCARDS ============
 if st.session_state.flashcards:
